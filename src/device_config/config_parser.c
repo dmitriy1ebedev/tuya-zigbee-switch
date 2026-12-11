@@ -120,6 +120,11 @@ void parse_config() {
     bool     has_dedicated_status_led = false;
     uint16_t debounce_ms = DEBOUNCE_DELAY_MS;
     char *   entry;
+#ifdef HAL_STUB
+    bool meter_seen = false;
+    bool meter_invalid = false;
+#endif
+
     for (entry = extract_next_entry(&cursor); *entry != '\0';
          entry = extract_next_entry(&cursor)) {
         if (entry[0] == 'S' && entry[1] == 'L' && entry[2] == 'P') {
@@ -244,10 +249,20 @@ void parse_config() {
 #ifdef HAL_STUB
             // Integration research only: never enable unverified hardware pins.
             size_t meter_entry_len = strlen(entry);
+            if (meter_seen) meter_invalid = true;
+            meter_seen = true;
             if (meter_entry_len != 7 &&
                 !(meter_entry_len == 8 && entry[7] == 'i')) {
+                meter_invalid = true;
                 continue;
             }
+            for (int k = 1; k < 7; k += 2) {
+                if (entry[k] < 'A' || entry[k] > 'D' ||
+                    entry[k+1] < '0' || entry[k+1] > '7') {
+                    meter_invalid = true;
+                }
+            }
+            if (meter_invalid) continue;
             // Energy metering (BL0937): E<cf><cf1><sel>[i]
             //   cf/cf1/sel: 2-char pin names; trailing 'i' inverts SEL
             //   (current measured while SEL is LOW instead of HIGH)
@@ -329,6 +344,27 @@ void parse_config() {
         }
     }
 
+#ifdef HAL_STUB
+    // A single simulated outlet only; reject ambiguous or shared pins.
+    if (meter_invalid || relay_clusters_cnt != 1 || switch_clusters_cnt > 1 ||
+        cover_clusters_cnt || cover_switch_clusters_cnt ||
+        battery.pin != HAL_INVALID_PIN) {
+        metering_enabled = 0;
+    }
+    if (metering_enabled) {
+        const hal_gpio_pin_t pins[] = {metering.cf_pin, metering.cf1_pin, metering.sel_pin};
+        for (int k = 0; k < 3; k++) {
+            for (int j = 0; j < buttons_cnt; j++)
+                if (pins[k] == buttons[j].pin) metering_enabled = 0;
+            for (int j = 0; j < leds_cnt; j++)
+                if (pins[k] == leds[j].pin) metering_enabled = 0;
+            for (int j = 0; j < relays_cnt; j++)
+                if (pins[k] == relays[j].pin ||
+                    (relays[j].is_latching && pins[k] == relays[j].off_pin))
+                    metering_enabled = 0;
+        }
+    }
+#endif
     peripherals_init();
 
     printf("Initializing Zigbee with %d switches, %d relays, %d cover switches, "
@@ -369,11 +405,6 @@ void parse_config() {
     hal_ota_cluster_setup(&endpoints[0].clusters[endpoints[0].cluster_count]);
     endpoints[0].cluster_count++;
 
-    if (metering_enabled) {
-        metering_cluster.metering = &metering;
-        metering_cluster_add_to_endpoint(&metering_cluster, &endpoints[0]);
-    }
-
     // Add battery cluster for battery-powered devices
     if (battery.pin != HAL_INVALID_PIN) {
         static zigbee_battery_cluster battery_cluster;
@@ -404,6 +435,11 @@ void parse_config() {
         // Group cluster is stateless, safe to add to multiple endpoints
         group_cluster_add_to_endpoint(&group_cluster,
                                       &endpoints[switch_clusters_cnt + index]);
+        if (metering_enabled && index == 0) {
+            metering_cluster.metering = &metering;
+            metering_cluster_add_to_endpoint(&metering_cluster,
+                                             &endpoints[switch_clusters_cnt + index]);
+        }
     }
 
     int cover_switch_base = switch_clusters_cnt + relay_clusters_cnt;
