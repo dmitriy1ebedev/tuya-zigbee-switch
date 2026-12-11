@@ -25,3 +25,7 @@ test("overlap",()=>assert.ok(validateImage(fixture(182132),{...expected,source:0
 test("nonoverlap",()=>assert.deepEqual(validateImage(fixture(182132),expected),[]));
 test("sector bounds",()=>assert.ok(validateImage(fixture(0x38000+4),expected).includes("relocation overlap")));
 test("slot size",()=>assert.ok(validateImage(fixture(0x40000+4,47006,123),{stage:"custom-update",version:123}).includes("slot capacity")));
+test("missing expectations",()=>assert.deepEqual(validateImage(fixture(),null),["missing image expectations"]));
+test("conservative SDK capacity below boundary",()=>assert.deepEqual(validateImage(fixture(208*1024-12),expected),[]));
+test("conservative SDK capacity above boundary",()=>assert.ok(validateImage(fixture(208*1024+4),expected).includes("conservative SDK capacity")));
+test("conservative SDK capacity on custom update",()=>assert.ok(validateImage(fixture(208*1024+4,47006,123),{stage:"custom-update",version:123}).includes("conservative SDK capacity")));

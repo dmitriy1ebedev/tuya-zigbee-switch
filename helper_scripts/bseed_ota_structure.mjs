@@ -9,6 +9,7 @@ function crcTelink(bytes) {
 }
 function validateImage(data, expected) {
   const errors = [];
+  if (!expected || typeof expected !== "object") return ["missing image expectations"];
   if (!(data instanceof Uint8Array) || data.length < 62) return ["truncated OTA header"];
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const u16 = n => v.getUint16(n, true), u32 = n => v.getUint32(n, true);
@@ -34,6 +35,8 @@ function validateImage(data, expected) {
     else if (Math.ceil(p.length/4096)*4096 > 0x40000-src) errors.push("relocation overlap");
   }
   if (Math.ceil(p.length/4096)*4096 > 0x40000) errors.push("slot capacity");
+  // Conservative SDK limit for 512 KiB flash until the exact board layout is proven.
+  if (p.length >= 208*1024) errors.push("conservative SDK capacity");
   return errors;
 }
 export {crcTelink, validateImage};
