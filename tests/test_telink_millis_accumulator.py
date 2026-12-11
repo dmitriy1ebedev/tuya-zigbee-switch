@@ -77,6 +77,7 @@ FAKE_TL_COMMON = textwrap.dedent(
     #ifndef FAKE_TL_COMMON_H
     #define FAKE_TL_COMMON_H
     #include <stdint.h>
+    #include <inttypes.h>
 
     #define CLOCK_16M_SYS_TIMER_CLK_1MS 16000
 
@@ -156,7 +157,7 @@ HARNESS = textwrap.dedent(
         char   cmd[32];
         uint64_t arg = 0;
 
-        while (scanf("%31s %llu", cmd, &arg) == 2) {
+        while (scanf("%31s %" SCNu64, cmd, &arg) == 2) {
             if (cmd[0] == 'p') {
                 poll_interval = arg;
             } else if (cmd[0] == 'a') {

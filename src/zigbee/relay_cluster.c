@@ -43,6 +43,96 @@ void relay_cluster_task(void);
 #endif
 
 zigbee_relay_cluster *relay_cluster_by_endpoint[10];
+#ifdef HAL_STUB
+// Local simulator protocol only. No production ZCL assignment.
+#define STUB_POWER_CYCLE_CMD 0xf0
+#define STUB_CYCLE_MAGIC 0x50435931u
+#define STUB_CYCLE_MS 10000u
+
+static uint8_t cycle_item(zigbee_relay_cluster *c) {
+    return (uint8_t)(40u + c->relay_idx);
+}
+
+static uint32_t cycle_check(uint32_t token, uint32_t pending) {
+    return ~(STUB_CYCLE_MAGIC ^ token ^ pending);
+}
+
+static int cycle_save(zigbee_relay_cluster *c, uint32_t token, uint32_t pending) {
+    uint32_t record[4] = {STUB_CYCLE_MAGIC, token, pending, cycle_check(token, pending)};
+    uint32_t readback[4] = {0};
+    uint8_t item = cycle_item(c);
+    if (hal_nvm_write(item, sizeof(record), (uint8_t *)record) != HAL_NVM_SUCCESS ||
+        hal_nvm_read(item, sizeof(readback), (uint8_t *)readback) != HAL_NVM_SUCCESS ||
+        readback[0] != record[0] || readback[1] != record[1] ||
+        readback[2] != record[2] || readback[3] != record[3]) {
+        c->cycle_fault = 1;
+        return 0;
+    }
+    c->cycle_token = token;
+    c->cycle_pending = pending;
+    return 1;
+}
+
+static void cycle_finish(zigbee_relay_cluster *c) {
+    c->cycle_active = 0;
+    if (c->cycle_pending)
+        cycle_save(c, c->cycle_token, 0);
+}
+
+static void cycle_restore(zigbee_relay_cluster *c) {
+    c->cycle_active = 0;
+    c->cycle_internal = 1;
+    relay_cluster_on(c);
+    c->cycle_internal = 0;
+    cycle_finish(c);
+}
+
+static void cycle_load(zigbee_relay_cluster *c) {
+    uint32_t record[4] = {0};
+    c->cycle_active = c->cycle_pending = c->cycle_fault = c->cycle_internal = 0;
+    c->cycle_token = 0;
+    hal_nvm_status_t st = hal_nvm_read(cycle_item(c), sizeof(record), (uint8_t *)record);
+    if (st == HAL_NVM_NOT_FOUND)
+        return;
+    if (st != HAL_NVM_SUCCESS || record[0] != STUB_CYCLE_MAGIC ||
+        record[1] == 0 || record[2] > 1 || record[3] != cycle_check(record[1], record[2])) {
+        c->cycle_fault = 1;
+        return;
+    }
+    c->cycle_token = record[1];
+    c->cycle_pending = record[2];
+    // Recovery after a reset: complete a validated pending transaction.
+    if (c->cycle_pending && !c->relay->is_latching)
+        cycle_restore(c);
+    else if (c->cycle_pending)
+        c->cycle_fault = 1;
+}
+
+static hal_zigbee_cmd_result_t cycle_start(zigbee_relay_cluster *c, void *payload, uint16_t len) {
+    if (!payload || len != 4)
+        return HAL_ZIGBEE_MALFORMED_COMMAND;
+    const uint8_t *p = payload;
+    uint32_t token = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                     ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    if (token == 0)
+        return HAL_ZIGBEE_INVALID_VALUE;
+    if (c->cycle_fault || c->relay->is_latching)
+        return HAL_ZIGBEE_ACTION_DENIED;
+    if (token == c->cycle_token)
+        return HAL_ZIGBEE_CMD_PROCESSED; // idempotent retry, including after completion
+    if (token < c->cycle_token || c->cycle_pending || c->off_timer_active || !c->relay->on)
+        return HAL_ZIGBEE_ACTION_DENIED;
+    if (!cycle_save(c, token, 1))
+        return HAL_ZIGBEE_ACTION_DENIED;
+    c->cycle_internal = 1;
+    relay_cluster_off(c);
+    c->cycle_internal = 0;
+    c->cycle_deadline_ms = hal_millis() + STUB_CYCLE_MS;
+    c->cycle_active = 1;
+    return HAL_ZIGBEE_CMD_PROCESSED;
+}
+#endif
+
 
 void relay_cluster_callback_attr_write_trampoline(uint8_t endpoint,
                                                   uint16_t attribute_id) {
@@ -72,6 +162,9 @@ void relay_cluster_add_to_endpoint(zigbee_relay_cluster *cluster,
 #endif
 
     relay_cluster_handle_startup_mode(cluster);
+#ifdef HAL_STUB
+    cycle_load(cluster);
+#endif
     sync_indicator_led(cluster);
 
     SETUP_ATTR(0, ZCL_ATTR_ONOFF, ZCL_DATA_TYPE_BOOLEAN, ATTR_READONLY,
@@ -116,6 +209,10 @@ hal_zigbee_cmd_result_t relay_cluster_callback(zigbee_relay_cluster *cluster,
                                                uint8_t command_id,
                                                void *cmd_payload,
                                                uint16_t cmd_payload_len) {
+#ifdef HAL_STUB
+    if (command_id == STUB_POWER_CYCLE_CMD)
+        return cycle_start(cluster, cmd_payload, cmd_payload_len);
+#endif
     switch (command_id) {
     case ZCL_CMD_ONOFF_ON:
     case ZCL_CMD_ON_WITH_RECALL_GLOBAL_SCENE:
@@ -264,6 +361,10 @@ void relay_cluster_toggle(zigbee_relay_cluster *cluster) {
 void relay_cluster_on_relay_change(zigbee_relay_cluster *cluster,
                                    uint8_t state) {
 #ifdef HAL_HAS_COUNTDOWN_TIMER
+#ifdef HAL_STUB
+    if (!cluster->cycle_internal && cluster->cycle_pending)
+        cycle_finish(cluster);
+#endif
     // A local action (button) cancels a pending auto-off.
     cluster->off_timer_active = 0;
 #endif
@@ -373,6 +474,11 @@ void relay_cluster_task(void) {
 
     for (int ep = 0; ep < 10; ep++) {
         zigbee_relay_cluster *cluster = relay_cluster_by_endpoint[ep];
+#ifdef HAL_STUB
+        if (cluster != NULL && cluster->cycle_active &&
+            (int32_t)(now_ms - cluster->cycle_deadline_ms) >= 0)
+            cycle_restore(cluster);
+#endif
         if (cluster == NULL || cluster->off_timer_active == 0) {
             continue;
         }

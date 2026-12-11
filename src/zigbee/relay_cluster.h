@@ -25,6 +25,16 @@ typedef struct {
     // ~49.7 days). Compared with a signed difference, so the wrap of the
     // counter does not matter.
     uint32_t             off_timer_deadline_ms;
+#ifdef HAL_STUB
+    // Simulation only: never included in Telink/Silabs firmware.
+    uint32_t cycle_token;
+    uint32_t cycle_deadline_ms;
+    uint8_t cycle_active;
+    uint8_t cycle_pending;
+    uint8_t cycle_fault;
+    uint8_t cycle_internal;
+#endif
+
 #endif
 } zigbee_relay_cluster;
 
