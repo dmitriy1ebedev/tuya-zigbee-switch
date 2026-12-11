@@ -1,0 +1,14 @@
+# BSEED metering integration — experimental HOLD
+
+Baseline: bbac0b5bf56aac000bec51ab63383db8c2f2d30e. Source: romasku/tuya-zigbee-switch PR #497, author XaviSentis, exact revision 50b7fb915bc382b6763da13d1e87df1593dd4e47, PR base 40affd773861adc1802ebb588ca70cf4bd6979dc. Upstream license retained. Upstream reports TC32 build and host tests, and hardware measurements on an AUBESS TS011F / _TZ3000_gvn91tmx, not BSEED. Source evidence: https://github.com/romasku/tuya-zigbee-switch/pull/497 and https://github.com/romasku/tuya-zigbee-switch/pull/497#issuecomment-6885338020.
+
+Imported all 21 changed paths into a separate integration branch. Three source paths had divergent baseline content; adapt the generator, converter template and stub command table without removing countdown or existing simulator commands. Correct integer counter handle in stub; gate E config token to HAL_STUB to prevent unverified board GPIO activation. No changes to device_db.yaml, OTA indexes, bootloader, firmware binaries or production branch. Metering driver is not approved for physical operation.
+
+Known issues before promotion:
+- Actual BSEED meter IC, wiring, calibration, counter ownership and electrical protections remain unknown. Generic defaults are not safe calibration. PR #497's energy accumulation has no NVM persistence, uses a separate energy coefficient, and needs overflow/validity/settling review. Counter read/reset may lose pulses. Retain the fork's independently tested energy accounting module and evaluate integration with cumulative pulse counts.
+- PR attaches the metering clusters to first endpoint, not necessarily relay endpoint. The prior BSEED release contract proposes endpoint 2 and unsuffixed properties. Resolve and test actual descriptors, discovery and native converter on the exact board; do not silently change HA entity identities.
+- Metering init failure must not publish plausible-looking zeros; no electrical protection implementation is imported.
+- OTA is a hard gate, not a feature to trade away. Preserve existing source and OTA validator, exact board-specific image types, manufacturer, boot and NVM layouts. Prove stock-to-custom and then custom-to-next-custom with normal OTA, including reboot/rejoin, repeated OTA query, metadata checks, retained calibration, relay/energy state, power-loss fault handling and a verified recovery route. Factory rollback is a separate requirement and currently unavailable. No forced update or production OTA publication.
+- Integration has not passed independent host or TC32 regression at time of this commit. No firmware deployment authorized.
+
+Other references remain in docs/bseed-cross-project-ota-audit.md; do not transplant bootloaders or board pin constants from unrelated projects. Keep this branch isolated until the above gates and separate owner authorization.
