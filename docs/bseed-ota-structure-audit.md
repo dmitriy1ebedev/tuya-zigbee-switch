@@ -1,0 +1,11 @@
+# Offline OTA structural audit
+
+HOLD: preparation only. No upload, update, scheduling, or OTA publication.
+
+Verified from source at debb87b068640be0e854d632921c4fa6b5cb0ee8: make_ota.py writes a 56-byte standard header, one six-byte tag 0 subelement, and the Telink payload with magic 5d02, embedded length and complemented CRC32. The upstream index pins first transition image type 54179 with version 0xffffffff and later custom updates type 47006. Both share manufacturer 4417. An image type alone is not board identity. The previous upstream transition entry is 182194 bytes including header and tag; payload is 182132 bytes. It fits the conservative non-overlap bound for source 0x8000 but not source 0x20000. Exact on-device relocation path remains unverified. Index data was inspected; actual binary was not downloaded or verified. The maker skips preparation if magic already matches and does not independently verify the supplied payload, so an independent structure check is required.
+
+The new offline module checks only the structural contract of this project, not general Zigbee OTA variants. It rejects missing/unsupported relocation source for first transition, incorrect type, version, magic, lengths, checksum and slot limits. No external I/O. It cannot verify board identity, provenance, SHA512, calibration, bootloader behavior, authentic signature, recovery, or electrical safety. A separate verified artifact manifest and digest plus owner authorization are still required. Test fixtures are synthetic and never written to flash. A clean result is not approval.
+
+Test: node --test tests/bseed_ota_structure.test.mjs. Equivalent 16 assertions executed against the pure functions in the development tool runtime; the saved Node test runner and actual OTA artifact still require CI validation.
+
+Prior RDK read-only diagnostic returned timeout, no result. HA state read independently showed both relays ON and vacuum power 0 W. No hardware commands were issued. No production artifact is available.
